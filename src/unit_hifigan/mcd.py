@@ -66,7 +66,8 @@ class MelCepstrum(nn.Module):
         self.register_buffer("warping", warping)
 
     def forward(self, waveform: Tensor) -> Tensor:
-        assert waveform.size(-1) >= self.spectrogram.n_fft, "Audio shorter than one analysis window"
+        if waveform.size(-1) < self.spectrogram.n_fft:
+            raise ValueError("Audio shorter than one analysis window")
         periodogram = self.spectrogram(waveform).transpose(-1, -2)  # (..., frames, n_fft // 2 + 1)
         cepstrum = torch.fft.irfft(torch.clamp(periodogram, min=1e-10).log())  # (..., frames, n_fft)
         return (cepstrum @ self.warping.T)[..., 1:]  # (..., frames, n_mcep), without the energy c(0)

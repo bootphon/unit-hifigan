@@ -1,5 +1,4 @@
 import json
-import os
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -47,14 +46,20 @@ class TrainConfig:
     dtype: Literal["float32", "float16", "bfloat16"] = "bfloat16"
     log_interval: int = 100
     val_interval: int = 5_000
+    num_workers: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "betas", tuple(self.betas))  # A JSON config provides a list
-        if self.dtype not in ("float32", "float16", "bfloat16"):
+        if self.dtype not in {"float32", "float16", "bfloat16"}:
             raise ValueError(f"Invalid dtype: {self.dtype}")
-        assert Path(self.train_manifest).is_file(), f"Train manifest not found: {self.train_manifest}"
-        assert Path(self.val_manifest).is_file(), f"Validation manifest not found: {self.val_manifest}"
-        assert self.n_units > 0, "n_units must be positive"
+        if not Path(self.train_manifest).is_file():
+            raise FileNotFoundError(f"Train manifest not found: {self.train_manifest}")
+        if not Path(self.val_manifest).is_file():
+            raise FileNotFoundError(f"Validation manifest not found: {self.val_manifest}")
+        if self.n_units <= 0:
+            raise ValueError("n_units must be positive")
+        if self.num_workers is not None and self.num_workers < 0:
+            raise ValueError("num_workers must be non-negative")
 
 
 @torch.no_grad()
@@ -71,7 +76,7 @@ def validate(
     discriminator.eval()
     loss_mel_total, loss_d_total, loss_g_total = (torch.zeros((), device=device) for _ in range(3))
     for batch in loader:
-        batch = batch.to(device)  # noqa: PLW2901
+        batch = batch.to(device)  # ruff: ignore[redefined-loop-name]
         with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
             real = discriminator(batch.audio)
             generated = discriminator(vocoder(batch.units, speaker=batch.speaker, style=batch.style, f0=batch.f0))
@@ -87,28 +92,41 @@ def validate(
     return {"val/loss_mel": totals[0].item(), "val/loss_g": totals[1].item(), "val/loss_d": totals[2].item()}
 
 
-def train(cfg: TrainConfig) -> None:  # noqa: PLR0915
-    with ExitStack() as stack:
+def train(cfg: TrainConfig) -> None:  # ruff: ignore[too-many-locals, too-many-statements]
+    with ExitStack() as stack:  # ruff: ignore[too-many-nested-blocks]
         # Setup training and utilities
         workdir = Path(cfg.workdir)
         set_seed(cfg.seed)
         set_pytorch_flags()
-        init_distributed()
+        device = init_distributed()
         stack.callback(dist.destroy_process_group)
-        device = torch.device(f"cuda:{os.environ['LOCAL_RANK']}")
         dtype = match_correct_dtype(cfg.dtype, device)
         global_rank = dist.get_rank()
         is_main, with_autocast = global_rank == 0, dtype != torch.float32
         workdir.mkdir(parents=True, exist_ok=True)
-        (workdir / "config.json").write_text(json.dumps(asdict(cfg), indent=4))
+        if is_main:
+            (workdir / "config.json").write_text(json.dumps(asdict(cfg), indent=4))
         logger = stack.enter_context(MetricsLogger(workdir / f"metrics-{global_rank}.jsonl"))
         profiler = stack.enter_context(torch_profiler(workdir / f"profiler-{global_rank}.html"))
         meters = AverageMeters()
 
         # Dataloaders, models, and optimizers
-        loader = build_dataloader(cfg.train_manifest, cfg.batch_size, cfg.segment_size, cfg.units_hop_size, cfg.seed)
+        loader = build_dataloader(
+            cfg.train_manifest,
+            cfg.batch_size,
+            cfg.segment_size,
+            cfg.units_hop_size,
+            cfg.seed,
+            num_workers=cfg.num_workers,
+        )
         val_loader = build_dataloader(
-            cfg.val_manifest, cfg.batch_size, cfg.segment_size, cfg.units_hop_size, cfg.seed, is_train=False
+            cfg.val_manifest,
+            cfg.batch_size,
+            cfg.segment_size,
+            cfg.units_hop_size,
+            cfg.seed,
+            is_train=False,
+            num_workers=cfg.num_workers,
         )
         val_loader.set_metadata(speakers=loader.speakers, styles=loader.styles, f0_bins=loader.f0_bins)
         vocoder = UnitVocoder(cfg.n_units, speakers=loader.speakers, styles=loader.styles, f0_bins=loader.f0_bins)
@@ -169,7 +187,7 @@ def train(cfg: TrainConfig) -> None:  # noqa: PLR0915
                 if step >= cfg.max_steps:
                     break
                 # Training step
-                batch = batch.to(device)  # noqa: PLW2901
+                batch = batch.to(device)  # ruff: ignore[redefined-loop-name]
                 optim_d.zero_grad()
                 with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
                     generated = ddp_vocoder(batch.units, speaker=batch.speaker, style=batch.style, f0=batch.f0)
@@ -177,11 +195,12 @@ def train(cfg: TrainConfig) -> None:  # noqa: PLR0915
                 scaler.scale(loss_d).backward()
                 scaler.step(optim_d)
                 optim_g.zero_grad()
-                with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
-                    with torch.no_grad():
-                        real = ddp_disc(batch.audio)
-                    loss_g, losses_g = generator_loss(real, ddp_disc(generated))
-                scaler.scale(loss_g).backward()
+                with ddp_disc.no_sync():
+                    with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
+                        with torch.no_grad():
+                            real = ddp_disc(batch.audio)
+                        loss_g, losses_g = generator_loss(real, ddp_disc(generated))
+                    scaler.scale(loss_g).backward()
                 scaler.step(optim_g)
                 scaler.update()
                 pbar.update()

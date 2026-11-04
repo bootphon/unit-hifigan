@@ -31,7 +31,7 @@ def test_upsample_embedding() -> None:
     embedding = torch.tensor([[[1.0, 2.0]]])  # 3D: (batch, channels, length)
     upsampled = upsample_embedding(embedding, 6)
     torch.testing.assert_close(upsampled, torch.tensor([[[1.0, 1.0, 1.0, 2.0, 2.0, 2.0]]]))
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError, match="multiple"):
         upsample_embedding(embedding, 5)  # n_frames not a multiple of the embedding length
 
 
@@ -56,9 +56,9 @@ def test_vocoder_conditioning() -> None:
     units = torch.randint(0, 10, (2, 7))
     speaker, style = torch.tensor([[0], [1]]), torch.tensor([[0], [0]])
     assert vocoder(units, speaker=speaker, style=style).shape == (2, 1, 7 * UPSAMPLE_FACTOR)
-    with pytest.raises(AssertionError, match="speaker must be provided"):
+    with pytest.raises(ValueError, match="speaker must be provided"):
         vocoder(units, style=style)
-    with pytest.raises(AssertionError, match="style must be provided"):
+    with pytest.raises(ValueError, match="style must be provided"):
         vocoder(units, speaker=speaker)
 
 
@@ -75,7 +75,7 @@ def test_vocoder_setters() -> None:
     with pytest.raises(ValueError, match="Cannot change the number of speakers"):
         vocoder.speakers = ["alice"]
     vocoder.speakers = ["alice", "bob"]
-    assert vocoder._speaker_to_index == {"alice": 0, "bob": 1}  # noqa: SLF001
+    assert vocoder._speaker_to_index == {"alice": 0, "bob": 1}  # ruff: ignore[private-member-access]
     with pytest.raises(ValueError, match="Cannot change the number of styles"):
         vocoder.styles = ["read"]
 

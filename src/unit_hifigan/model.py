@@ -230,7 +230,8 @@ class Generator(nn.Module):
         mrf_dilations: Sequence[int] = (1, 3, 5),
     ) -> None:
         super().__init__()
-        assert len(upsample_strides) == len(upsample_kernel_sizes)
+        if len(upsample_strides) != len(upsample_kernel_sizes):
+            raise ValueError("upsample_strides and upsample_kernel_sizes must have the same length")
         self.n_upsamples = len(upsample_strides)
         self.conv_pre = weight_norm(nn.Conv1d(input_dim, upsample_input_channels, 7, padding=3))
         self.upsamplers = upsamplers(upsample_input_channels, upsample_kernel_sizes, upsample_strides)
@@ -254,7 +255,8 @@ def upsample_embedding(embedding: Tensor, n_frames: int) -> Tensor:
     elif embedding.ndim == 1:
         embedding = embedding.view(-1, 1, 1)
     batch_size, channels, length = embedding.size()
-    assert n_frames % length == 0
+    if n_frames % length != 0:
+        raise ValueError(f"n_frames ({n_frames}) must be a multiple of the embedding length ({length})")
     return embedding.unsqueeze(3).repeat(1, 1, 1, n_frames // length).view(batch_size, channels, n_frames)
 
 
@@ -294,15 +296,18 @@ class UnitVocoder(nn.Module, PyTorchModelHubMixin):
     ) -> Tensor:
         x = self.unit_embedding(units).transpose(1, 2)
         if self.f0_embedding:
-            assert f0 is not None, "f0 must be provided when f0_embedding is used"
+            if f0 is None:
+                raise ValueError("f0 must be provided when f0_embedding is used")
             f0_embed = upsample_embedding(self.f0_embedding(f0).transpose(1, 2), x.size(-1))
             x = torch.cat([x, f0_embed], dim=1)
         if self.speaker_embedding:
-            assert speaker is not None, "speaker must be provided when speaker_embedding is used"
+            if speaker is None:
+                raise ValueError("speaker must be provided when speaker_embedding is used")
             speaker_embed = upsample_embedding(self.speaker_embedding(speaker).transpose(1, 2), x.size(-1))
             x = torch.cat([x, speaker_embed], dim=1)
         if self.style_embedding:
-            assert style is not None, "style must be provided when style_embedding is used"
+            if style is None:
+                raise ValueError("style must be provided when style_embedding is used")
             style_embed = upsample_embedding(self.style_embedding(style).transpose(1, 2), x.size(-1))
             x = torch.cat([x, style_embed], dim=1)
         return self.generator(x)

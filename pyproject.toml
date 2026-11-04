@@ -45,17 +45,37 @@ addopts = ["--ignore=tests/speech-resynthesis"]
 filterwarnings = [
   "ignore:pkg_resources is deprecated as an API:UserWarning:pysptk.util",
 ]
-markers = [
-  "slow: parity tests against the reference implementation (deselect with '-m \"not slow\"')"
-]
+markers = ["slow: parity tests against the reference implementation (deselect with '-m \"not slow\"')"]
 
 [tool.ruff]
 line-length = 119
 extend-exclude = ["tests/speech-resynthesis"]
 
 [tool.ruff.lint]
-select = ["ALL"]
-ignore = ["D", "TRY", "COM812", "EM", "S101", "T201", "S311", "S603"]
+preview = true
+select = [
+  "correctness",
+  "suspicious",
+  "complexity",
+  "performance",
+  "style",
+  "security",
+  "pedantic",
+  "formatting",
+]
+ignore = [
+  "missing-copyright-notice",
+  "D",
+  "TRY",
+  "missing-trailing-comma",
+  "EM",
+  "assert",
+  "suspicious-subprocess-import",
+  "print",
+  "docstring-missing-returns",
+  "suspicious-non-cryptographic-random-usage",
+  "subprocess-without-shell-equals-true",
+]
 
 [tool.ruff.lint.pylint]
 allow-magic-value-types = ["int", "str"]

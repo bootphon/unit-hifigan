@@ -32,13 +32,14 @@ class ASRDataset(Dataset):
             raise IndexError("Index out of range")
         entry = self.manifest[index]
         samples = AudioDecoder(self.root / entry["audio"][0]).get_all_samples()
-        assert samples.sample_rate == SAMPLE_RATE
+        if samples.sample_rate != SAMPLE_RATE:
+            raise ValueError(f"Expected {SAMPLE_RATE} Hz audio, got {samples.sample_rate} Hz: {entry['audio'][0]}")
         audio = whisper.pad_or_trim(samples.data.flatten())
         mel = whisper.log_mel_spectrogram(audio, n_mels=self.n_mels)
         return mel, entry["transcript"][0], entry["audio"][0]
 
 
-def whisper_word_error_rate(
+def whisper_word_error_rate(  # ruff: ignore[too-many-locals]
     root: str | Path,
     path_manifest: str | Path,
     *,

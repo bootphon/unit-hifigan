@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 def set_seed(seed: int) -> None:
     random.seed(seed)
-    np.random.seed(seed)  # noqa: NPY002
+    np.random.seed(seed)  # ruff: ignore[numpy-legacy-random]
     torch.manual_seed(seed)
 
 
@@ -31,7 +31,7 @@ def set_pytorch_flags() -> None:
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = True
 
 
-def init_distributed() -> None:
+def init_distributed() -> torch.device:
     if os.getenv("LOCAL_RANK") is not None:  # torchrun
         global_rank, local_rank, world_size = os.environ["RANK"], os.environ["LOCAL_RANK"], os.environ["WORLD_SIZE"]
         master_port, master_addr = os.environ["MASTER_PORT"], os.environ["MASTER_ADDR"]
@@ -46,12 +46,16 @@ def init_distributed() -> None:
         master_port, master_addr = str(random.Random().randint(20_000, 60_000)), "127.0.0.1"
     os.environ["RANK"], os.environ["LOCAL_RANK"], os.environ["WORLD_SIZE"] = global_rank, local_rank, world_size
     os.environ["MASTER_PORT"], os.environ["MASTER_ADDR"] = master_port, master_addr
-    dist.init_process_group(backend="nccl")
+    device = torch.device("cuda", int(local_rank))
+    torch.cuda.set_device(device)
+    dist.init_process_group(backend="nccl", device_id=device)
+    return device
 
 
 def match_correct_dtype(dtype_str: str, device: torch.device) -> torch.dtype:
     dtype = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.bfloat16}[dtype_str]
-    assert dtype != torch.bfloat16 or torch.cuda.get_device_properties(device).major >= 8, "bfloat16 not supported"
+    if dtype == torch.bfloat16 and torch.cuda.get_device_properties(device).major < 8:
+        raise ValueError("bfloat16 requires a GPU with compute capability >= 8.0")
     return dtype
 
 

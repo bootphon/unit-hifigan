@@ -35,7 +35,8 @@ def torchaudio_word_error_rate(
     for source, raw_transcript in tqdm(manifest[["audio", "transcript"]].iter_rows(), total=len(manifest)):
         transcript = normalize_text(raw_transcript)
         samples = AudioDecoder(Path(root) / source).get_all_samples()
-        assert samples.sample_rate == pipeline.sample_rate
+        if samples.sample_rate != pipeline.sample_rate:
+            raise ValueError(f"Expected {pipeline.sample_rate} Hz audio, got {samples.sample_rate} Hz: {source}")
         with torch.inference_mode():
             waveform = F.layer_norm(samples.data.to(device), samples.data.shape)
             emission, _ = wav2vec2(waveform)

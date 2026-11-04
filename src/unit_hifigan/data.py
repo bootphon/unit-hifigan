@@ -11,7 +11,7 @@ import torch.distributed as dist
 from torch import Tensor
 from torch._prims_common import DeviceLikeType
 from torch.utils.data import Dataset
-from torch.utils.data._utils.collate import collate, default_collate_fn_map
+from torch.utils.data._utils.collate import collate, default_collate_fn_map  # ruff: ignore[import-private-name]
 from torchcodec.decoders import AudioDecoder, WavDecoder
 from torchdata.stateful_dataloader import StatefulDataLoader
 from torchdata.stateful_dataloader.sampler import StatefulDistributedSampler
@@ -22,10 +22,11 @@ from unit_hifigan.model import SAMPLE_RATE
 def load_audio(source: str | Path) -> Tensor:
     decoder = WavDecoder if Path(source).suffix == ".wav" else AudioDecoder
     samples = decoder(source).get_all_samples()
-    assert samples.sample_rate == SAMPLE_RATE
+    if samples.sample_rate != SAMPLE_RATE:
+        raise ValueError(f"Expected {SAMPLE_RATE} Hz audio, got {samples.sample_rate} Hz: {source}")
     data = samples.data
-    assert data.size(0) == 1
-    assert data.ndim == 2
+    if data.ndim != 2 or data.size(0) != 1:
+        raise ValueError(f"Expected mono audio, got shape {tuple(data.shape)}: {source}")
     return 0.95 * (data / data.abs().max().clamp(min=1e-8))
 
 
@@ -65,7 +66,8 @@ def crop_segment(
     *,
     random_crop: bool = True,
 ) -> tuple[Tensor, Tensor]:
-    assert audio_segment_size % units_hop_size == 0
+    if audio_segment_size % units_hop_size != 0:
+        raise ValueError("audio_segment_size must be a multiple of units_hop_size")
     units_segment_size = audio_segment_size // units_hop_size
     units_length = min(audio.size(-1) // units_hop_size, units.size(-1))
     units = units[..., :units_length]
@@ -89,10 +91,12 @@ class AudioDataset(Dataset[AudioItem]):
         *,
         random_crop: bool = True,
     ) -> None:
-        assert segment_size % units_hop_size == 0, "segment_size must be multiple of SAMPLE_RATE / unit_frequency"
+        if segment_size % units_hop_size != 0:
+            raise ValueError("segment_size must be a multiple of units_hop_size (SAMPLE_RATE / units frequency)")
         self.segment_size, self.units_hop_size, self.random_crop = segment_size, units_hop_size, random_crop
         self.manifest = read_manifest(manifest)
-        assert {"units", "audio"}.issubset(set(self.manifest.columns))
+        if not {"units", "audio"}.issubset(set(self.manifest.columns)):
+            raise ValueError(f"The manifest must have 'units' and 'audio' columns: {manifest}")
         if "speaker" in self.manifest.columns:
             self.speakers = self.manifest["speaker"].value_counts(sort=True)["speaker"].to_list()
         else:
@@ -166,11 +170,11 @@ def default_num_workers() -> int:
     return max((os.process_cpu_count() or 1) // n_local_ranks, 1)
 
 
-def collate_none_fn(batch, *, collate_fn_map: dict[type | tuple[type, ...], Callable] | None = None) -> None:  # noqa: ANN001, ARG001
+def collate_none_fn(batch, *, collate_fn_map: dict[type | tuple[type, ...], Callable] | None = None) -> None:  # ruff: ignore[missing-type-function-argument, unused-function-argument]
     return None
 
 
-def build_dataloader(
+def build_dataloader(  # ruff: ignore[too-many-arguments]
     manifest: str | Path,
     batch_size: int,
     segment_size: int,
@@ -178,9 +182,10 @@ def build_dataloader(
     seed: int,
     *,
     is_train: bool = True,
+    num_workers: int | None = None,
 ) -> AudioDataLoader:
     dataset = AudioDataset(manifest, segment_size, units_hop_size, random_crop=is_train)
-    num_workers = default_num_workers()
+    num_workers = default_num_workers() if num_workers is None else num_workers
     return AudioDataLoader(
         dataset,
         batch_size=batch_size,

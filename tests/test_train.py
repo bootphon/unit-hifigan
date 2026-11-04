@@ -30,9 +30,11 @@ def test_train_config_validation(tmp_path: Path, manifests: tuple[Path, Path]) -
     train, val = manifests
     with pytest.raises(ValueError, match="Invalid dtype"):
         TrainConfig(str(tmp_path), str(train), str(val), n_units=100, dtype="float64")  # ty: ignore[invalid-argument-type]
-    with pytest.raises(AssertionError, match="n_units must be positive"):
+    with pytest.raises(ValueError, match="n_units must be positive"):
         TrainConfig(str(tmp_path), str(train), str(val), n_units=0)
-    with pytest.raises(AssertionError, match="Train manifest not found"):
+    with pytest.raises(FileNotFoundError, match="Train manifest not found"):
         TrainConfig(str(tmp_path), str(tmp_path / "missing.jsonl"), str(val), n_units=100)
-    with pytest.raises(AssertionError, match="Validation manifest not found"):
+    with pytest.raises(FileNotFoundError, match="Validation manifest not found"):
         TrainConfig(str(tmp_path), str(train), str(tmp_path / "missing.jsonl"), n_units=100)
+    with pytest.raises(ValueError, match="num_workers"):
+        TrainConfig(str(tmp_path), str(train), str(val), n_units=100, num_workers=-1)

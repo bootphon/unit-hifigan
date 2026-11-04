@@ -48,7 +48,7 @@ def test_load_audio_silence(tmp_path: Path) -> None:
 
 def test_load_audio_wrong_sample_rate(tmp_path: Path) -> None:
     write_audio(tmp_path / "audio.wav", SAMPLE_RATE, sample_rate=22_050)
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError, match="Hz"):
         load_audio(tmp_path / "audio.wav")
 
 
@@ -121,3 +121,13 @@ def test_set_metadata(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         loader.set_metadata(speakers=["alice"], styles=["read", "laugh"], f0_bins=None)
     with pytest.raises(ValueError, match="not a subset"):
         loader.set_metadata(speakers=["carol", "alice", "bob"], styles=None, f0_bins=None)
+
+
+def test_build_dataloader_num_workers(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("unit_hifigan.data.default_num_workers", lambda: 3)
+    loader = build_dataloader(manifest, batch_size=2, segment_size=SEGMENT_SIZE, units_hop_size=UNITS_HOP_SIZE, seed=0)
+    assert loader.num_workers == 3
+    loader = build_dataloader(
+        manifest, batch_size=2, segment_size=SEGMENT_SIZE, units_hop_size=UNITS_HOP_SIZE, seed=0, num_workers=0
+    )
+    assert loader.num_workers == 0
