@@ -148,9 +148,10 @@ class UnitDiscriminator(nn.Module, PyTorchModelHubMixin):
 
     @torch.compiler.disable
     def log_mel_spectrogram(self, waveform: Tensor) -> Tensor:
-        padding = (1_024 - 256) // 2  # Reflect padding by (n_fft - hop_length) / 2, can't be done in MelSpectrogram
-        waveform = F.pad(waveform.unsqueeze(1), (padding, padding), "reflect").squeeze(1)
-        return torch.clamp(self.mel_spectrogram(waveform), min=1e-5).log()
+        with torch.autocast(waveform.device.type, enabled=False):
+            # Reflect padding by (n_fft - hop_length) / 2 = 384, can't be done in MelSpectrogram
+            waveform = F.pad(waveform.float().unsqueeze(1), (384, 384), "reflect").squeeze(1)
+            return torch.clamp(self.mel_spectrogram(waveform), min=1e-5).log()
 
     def forward(self, audio: Tensor) -> UnitDiscriminatorOutput:
         log_mel_spectrogram = self.log_mel_spectrogram(audio.squeeze(1))

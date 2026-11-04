@@ -124,3 +124,15 @@ def test_vocoder_generate_silence_half() -> None:
     audio = vocoder.generate(torch.randint(0, 10, (1, 7)))
     assert audio.dtype == torch.float16
     assert not audio.isnan().any()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_log_mel_spectrogram_float32_under_autocast(dtype: torch.dtype) -> None:
+    discriminator = UnitDiscriminator()
+    waveform = torch.rand(2, 8_960) * 2 - 1
+    reference = discriminator.log_mel_spectrogram(waveform)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        log_mel = discriminator.log_mel_spectrogram(waveform.to(dtype))
+    assert log_mel.dtype == torch.float32
+    if dtype == torch.float32:
+        torch.testing.assert_close(log_mel, reference)
