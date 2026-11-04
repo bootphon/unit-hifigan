@@ -36,5 +36,13 @@ def test_train_config_validation(tmp_path: Path, manifests: tuple[Path, Path]) -
         TrainConfig(str(tmp_path), str(tmp_path / "missing.jsonl"), str(val), n_units=100)
     with pytest.raises(FileNotFoundError, match="Validation manifest not found"):
         TrainConfig(str(tmp_path), str(train), str(tmp_path / "missing.jsonl"), n_units=100)
+    with pytest.raises(ValueError, match="batch_size, val_interval must be positive"):
+        TrainConfig(str(tmp_path), str(train), str(val), n_units=100, batch_size=0, val_interval=-1)
+    with pytest.raises(ValueError, match="multiple of units_hop_size"):
+        TrainConfig(str(tmp_path), str(train), str(val), n_units=100, segment_size=1000)
+    with pytest.raises(ValueError, match="betas"):
+        TrainConfig(str(tmp_path), str(train), str(val), n_units=100, betas=(0.8, 1.0))
+    with pytest.raises(ValueError, match="gamma"):
+        TrainConfig(str(tmp_path), str(train), str(val), n_units=100, gamma=0.0)
     with pytest.raises(ValueError, match="num_workers"):
         TrainConfig(str(tmp_path), str(train), str(val), n_units=100, num_workers=-1)

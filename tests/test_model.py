@@ -114,3 +114,13 @@ def test_log_mel_spectrogram_matches_original_padding() -> None:
     padded = torch.nn.functional.pad(waveform.unsqueeze(1), (384, 384), "reflect").squeeze(1)
     expected = torch.clamp(discriminator.mel_spectrogram(padded), min=1e-5).log()
     torch.testing.assert_close(discriminator.log_mel_spectrogram(waveform), expected)
+
+
+def test_vocoder_generate_silence_half() -> None:
+    vocoder = UnitVocoder(10).half()
+    with torch.no_grad():  # Silent output: the peak normalization must not divide by zero
+        vocoder.generator.conv_post.parametrizations.weight.original0.zero_()
+        vocoder.generator.conv_post.bias.zero_()
+    audio = vocoder.generate(torch.randint(0, 10, (1, 7)))
+    assert audio.dtype == torch.float16
+    assert not audio.isnan().any()

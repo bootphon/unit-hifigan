@@ -327,7 +327,7 @@ class UnitVocoder(nn.Module, PyTorchModelHubMixin):
             style=tensor_from_name(style, self._style_to_index, units.device) if style else None,
             f0=tensor_from_name(f0, self._f0_bins_to_index, units.device) if f0 else None,
         ).squeeze(1)
-        return audio / audio.abs().max(dim=-1, keepdim=True).values.clamp(min=1e-8)
+        return audio / audio.abs().max(dim=-1, keepdim=True).values.clamp(min=torch.finfo(audio.dtype).tiny)
 
     @property
     def n_units(self) -> int:

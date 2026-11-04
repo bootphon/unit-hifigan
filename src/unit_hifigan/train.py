@@ -56,8 +56,25 @@ class TrainConfig:
             raise FileNotFoundError(f"Train manifest not found: {self.train_manifest}")
         if not Path(self.val_manifest).is_file():
             raise FileNotFoundError(f"Validation manifest not found: {self.val_manifest}")
-        if self.n_units <= 0:
-            raise ValueError("n_units must be positive")
+        positive = {
+            "n_units": self.n_units,
+            "max_steps": self.max_steps,
+            "max_epochs": self.max_epochs,
+            "lr": self.lr,
+            "batch_size": self.batch_size,
+            "segment_size": self.segment_size,
+            "units_hop_size": self.units_hop_size,
+            "log_interval": self.log_interval,
+            "val_interval": self.val_interval,
+        }
+        if non_positive := [name for name, value in positive.items() if value <= 0]:
+            raise ValueError(f"{', '.join(non_positive)} must be positive")
+        if self.segment_size % self.units_hop_size != 0:
+            raise ValueError("segment_size must be a multiple of units_hop_size")
+        if len(self.betas) != 2 or not all(0 <= beta < 1 for beta in self.betas):
+            raise ValueError("betas must be two values in [0, 1)")
+        if not 0 < self.gamma <= 1:
+            raise ValueError("gamma must be in (0, 1]")
         if self.num_workers is not None and self.num_workers < 0:
             raise ValueError("num_workers must be non-negative")
 
