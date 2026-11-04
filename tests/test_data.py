@@ -5,7 +5,14 @@ import pytest
 import torch
 from torchcodec.encoders import AudioEncoder
 
-from unit_hifigan.data import AudioDataset, build_dataloader, crop_segment, load_audio, read_manifest
+from unit_hifigan.data import (
+    AudioDataset,
+    align_units_audio,
+    build_dataloader,
+    crop_segment,
+    load_audio,
+    read_manifest,
+)
 from unit_hifigan.model import SAMPLE_RATE
 
 UNITS_HOP_SIZE = 320
@@ -131,3 +138,27 @@ def test_build_dataloader_num_workers(manifest: Path, monkeypatch: pytest.Monkey
         manifest, batch_size=2, segment_size=SEGMENT_SIZE, units_hop_size=UNITS_HOP_SIZE, seed=0, num_workers=0
     )
     assert loader.num_workers == 0
+
+
+def test_align_units_audio() -> None:
+    units, audio = torch.arange(10), torch.zeros(1, 7 * UNITS_HOP_SIZE + 5)
+    aligned_units, aligned_audio = align_units_audio(units, audio, UNITS_HOP_SIZE)
+    assert aligned_units.shape == (7,)
+    assert aligned_audio.shape == (1, 7 * UNITS_HOP_SIZE)
+    with pytest.raises(ValueError, match="at least one frame"):
+        align_units_audio(units, torch.zeros(1, UNITS_HOP_SIZE - 1), UNITS_HOP_SIZE)
+
+
+def test_audio_dataset_full_files(tmp_path: Path) -> None:
+    entries = []
+    for index, n_units in enumerate([3, 50, 80]):
+        audio = tmp_path / f"audio-{index}.wav"
+        write_audio(audio, n_units * UNITS_HOP_SIZE + 100)  # Audio slightly longer than the units
+        entries.append({"audio": str(audio), "units": list(range(n_units))})
+    path = tmp_path / "manifest.jsonl"
+    path.write_text("\n".join(json.dumps(entry) for entry in entries))
+    dataset = AudioDataset(path, None, UNITS_HOP_SIZE)
+    for index, n_units in enumerate([3, 50, 80]):
+        item = dataset[index]
+        assert item.units.shape == (n_units,)
+        assert item.audio.shape == (1, n_units * UNITS_HOP_SIZE)

@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterable
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -10,10 +11,9 @@ from torch import nn
 from torch.nn.parallel import DistributedDataParallel
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import ExponentialLR
-from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from unit_hifigan.data import build_dataloader
+from unit_hifigan.data import AudioItem, build_dataloader
 from unit_hifigan.loss import discriminator_loss, generator_loss
 from unit_hifigan.model import UnitDiscriminator, UnitVocoder
 from unit_hifigan.utils import (
@@ -47,6 +47,7 @@ class TrainConfig:
     log_interval: int = 100
     val_interval: int = 5_000
     num_workers: int | None = None
+    val_full_files: bool = False  # Validate on full files (batch size 1, eager) instead of compiled segments
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "betas", tuple(self.betas))  # A JSON config provides a list
@@ -80,33 +81,38 @@ class TrainConfig:
 
 
 @torch.no_grad()
-def validate(
+def validate(  # ruff: ignore[too-many-arguments]
     vocoder: nn.Module,
     discriminator: nn.Module,
-    loader: DataLoader,
+    loader: Iterable[AudioItem],
     device: torch.device,
     dtype: torch.dtype,
     *,
     with_autocast: bool,
+    eager: bool = False,
 ) -> dict[str, float]:
+    """Average validation losses over all batches of all ranks.
+
+    Pass the models without their DDP wrapper: no gradient is synchronized here. With `eager`, every compiled
+    model and loss runs in eager mode, so that variable lengths do not trigger recompilations.
+    """
     vocoder.eval()
     discriminator.eval()
-    loss_mel_total, loss_d_total, loss_g_total = (torch.zeros((), device=device) for _ in range(3))
-    for batch in loader:
-        batch = batch.to(device)  # ruff: ignore[redefined-loop-name]
-        with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
-            real = discriminator(batch.audio)
-            generated = discriminator(vocoder(batch.units, speaker=batch.speaker, style=batch.style, f0=batch.f0))
-            loss_g, losses_g = generator_loss(real, generated)
-            loss_d = discriminator_loss(real, generated)[0]
-        loss_mel_total += losses_g["mel"]
-        loss_d_total += loss_d
-        loss_g_total += loss_g
+    totals = torch.zeros(4, device=device)  # Sums of mel loss, generator loss, discriminator loss, and batch count
+    with torch.compiler.set_stance("force_eager" if eager else "default"):
+        for batch in loader:
+            batch = batch.to(device)  # ruff: ignore[redefined-loop-name]
+            with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
+                real = discriminator(batch.audio)
+                generated = discriminator(vocoder(batch.units, speaker=batch.speaker, style=batch.style, f0=batch.f0))
+                loss_g, losses_g = generator_loss(real, generated)
+                loss_d = discriminator_loss(real, generated)[0]
+            totals += torch.stack([losses_g["mel"], loss_g, loss_d, totals.new_ones(())])
     vocoder.train()
     discriminator.train()
-    totals = torch.stack([loss_mel_total, loss_g_total, loss_d_total]) / len(loader)
-    dist.all_reduce(totals, op=dist.ReduceOp.AVG)
-    return {"val/loss_mel": totals[0].item(), "val/loss_g": totals[1].item(), "val/loss_d": totals[2].item()}
+    dist.all_reduce(totals)
+    loss_mel, loss_g, loss_d = (totals[:3] / totals[3].clamp(min=1)).tolist()
+    return {"val/loss_mel": loss_mel, "val/loss_g": loss_g, "val/loss_d": loss_d}
 
 
 def train(cfg: TrainConfig) -> None:  # ruff: ignore[too-many-locals, too-many-statements]
@@ -138,8 +144,8 @@ def train(cfg: TrainConfig) -> None:  # ruff: ignore[too-many-locals, too-many-s
         )
         val_loader = build_dataloader(
             cfg.val_manifest,
-            cfg.batch_size,
-            cfg.segment_size,
+            1 if cfg.val_full_files else cfg.batch_size,
+            None if cfg.val_full_files else cfg.segment_size,
             cfg.units_hop_size,
             cfg.seed,
             is_train=False,
@@ -239,7 +245,15 @@ def train(cfg: TrainConfig) -> None:  # ruff: ignore[too-many-locals, too-many-s
                 if step % cfg.val_interval == 0:
                     save_checkpoint()
                     dist.barrier()
-                    val = validate(ddp_vocoder, ddp_disc, val_loader, device, dtype, with_autocast=with_autocast)
+                    val = validate(
+                        ddp_vocoder.module,
+                        ddp_disc.module,
+                        val_loader,
+                        device,
+                        dtype,
+                        with_autocast=with_autocast,
+                        eager=cfg.val_full_files,
+                    )
                     logger.log({"step": step, "epoch": epoch} | val)
                 profiler.step()
                 step += 1

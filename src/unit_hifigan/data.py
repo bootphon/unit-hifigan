@@ -58,6 +58,14 @@ class AudioItem(NamedTuple):
         )
 
 
+def align_units_audio(units: Tensor, audio: Tensor, units_hop_size: int) -> tuple[Tensor, Tensor]:
+    # Trim units and audio to their common duration
+    units_length = min(audio.size(-1) // units_hop_size, units.size(-1))
+    if units_length == 0:
+        raise ValueError("Audio and units must overlap on at least one frame")
+    return units[..., :units_length], audio[..., : units_length * units_hop_size]
+
+
 def crop_segment(
     units: Tensor,
     audio: Tensor,
@@ -69,9 +77,7 @@ def crop_segment(
     if audio_segment_size % units_hop_size != 0:
         raise ValueError("audio_segment_size must be a multiple of units_hop_size")
     units_segment_size = audio_segment_size // units_hop_size
-    units_length = min(audio.size(-1) // units_hop_size, units.size(-1))
-    units = units[..., :units_length]
-    audio = audio[..., : units_length * units_hop_size]
+    units, audio = align_units_audio(units, audio, units_hop_size)
     while audio.size(-1) < audio_segment_size:
         audio, units = torch.hstack([audio, audio]), torch.hstack([units, units])
     n_positions = audio.size(-1) // units_hop_size - units_segment_size + 1
@@ -86,12 +92,13 @@ class AudioDataset(Dataset[AudioItem]):
     def __init__(
         self,
         manifest: str | Path,
-        segment_size: int,
+        segment_size: int | None,
         units_hop_size: int,
         *,
         random_crop: bool = True,
     ) -> None:
-        if segment_size % units_hop_size != 0:
+        # Aligned units and audio, cropped to `segment_size` samples, or full files if `segment_size` is None
+        if segment_size is not None and segment_size % units_hop_size != 0:
             raise ValueError("segment_size must be a multiple of units_hop_size (SAMPLE_RATE / units frequency)")
         self.segment_size, self.units_hop_size, self.random_crop = segment_size, units_hop_size, random_crop
         self.manifest = read_manifest(manifest)
@@ -127,7 +134,12 @@ class AudioDataset(Dataset[AudioItem]):
     def __getitem__(self, index: int) -> AudioItem:
         entry = self.manifest[index].to_dicts()[0]
         units, audio = torch.tensor(entry["units"], dtype=torch.long), load_audio(entry["audio"])
-        units, audio = crop_segment(units, audio, self.units_hop_size, self.segment_size, random_crop=self.random_crop)
+        if self.segment_size is None:
+            units, audio = align_units_audio(units, audio, self.units_hop_size)
+        else:
+            units, audio = crop_segment(
+                units, audio, self.units_hop_size, self.segment_size, random_crop=self.random_crop
+            )
         speaker = (
             torch.tensor([self.speaker_to_index[entry["speaker"]]], dtype=torch.long)
             if self.speaker_to_index
@@ -177,7 +189,7 @@ def collate_none_fn(batch, *, collate_fn_map: dict[type | tuple[type, ...], Call
 def build_dataloader(  # ruff: ignore[too-many-arguments]
     manifest: str | Path,
     batch_size: int,
-    segment_size: int,
+    segment_size: int | None,
     units_hop_size: int,
     seed: int,
     *,
