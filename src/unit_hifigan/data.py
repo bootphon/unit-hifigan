@@ -138,7 +138,7 @@ class AudioDataset(Dataset[AudioItem]):
 
 
 class AudioDataLoader(StatefulDataLoader[AudioItem]):
-    dataset: AudioDataset
+    dataset: AudioDataset  # ty: ignore[incompatible-mutable-override]
 
     def set_metadata(self, *, speakers: list[str] | None, styles: list[str] | None, f0_bins: list[int] | None) -> None:
         for name, cached, values in (
@@ -170,11 +170,11 @@ def default_num_workers() -> int:
     return max((os.process_cpu_count() or 1) // n_local_ranks, 1)
 
 
-def collate_none_fn(batch, *, collate_fn_map: dict[type | tuple[type, ...], Callable] | None = None) -> None:  # ruff: ignore[missing-type-function-argument, unused-function-argument]
+def collate_none_fn(batch, *, collate_fn_map: dict[type | tuple[type, ...], Callable] | None = None) -> None:  # ruff: ignore[unused-function-parameter]
     return None
 
 
-def build_dataloader(  # ruff: ignore[too-many-arguments]
+def build_dataloader(
     manifest: str | Path,
     batch_size: int,
     segment_size: int,

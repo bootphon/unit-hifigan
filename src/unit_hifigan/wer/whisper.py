@@ -39,7 +39,7 @@ class ASRDataset(Dataset):
         return mel, entry["transcript"][0], entry["audio"][0]
 
 
-def whisper_word_error_rate(  # ruff: ignore[too-many-locals]
+def whisper_word_error_rate(
     root: str | Path,
     path_manifest: str | Path,
     *,

@@ -93,7 +93,7 @@ def validate(
     discriminator.eval()
     loss_mel_total, loss_d_total, loss_g_total = (torch.zeros((), device=device) for _ in range(3))
     for batch in loader:
-        batch = batch.to(device)  # ruff: ignore[redefined-loop-name]
+        batch = batch.to(device)  # ruff: ignore[redefined-for-or-with-target]
         with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
             real = discriminator(batch.audio)
             generated = discriminator(vocoder(batch.units, speaker=batch.speaker, style=batch.style, f0=batch.f0))
@@ -109,8 +109,8 @@ def validate(
     return {"val/loss_mel": totals[0].item(), "val/loss_g": totals[1].item(), "val/loss_d": totals[2].item()}
 
 
-def train(cfg: TrainConfig) -> None:  # ruff: ignore[too-many-locals, too-many-statements]
-    with ExitStack() as stack:  # ruff: ignore[too-many-nested-blocks]
+def train(cfg: TrainConfig) -> None:
+    with ExitStack() as stack:
         # Setup training and utilities
         workdir = Path(cfg.workdir)
         set_seed(cfg.seed)
@@ -199,12 +199,12 @@ def train(cfg: TrainConfig) -> None:  # ruff: ignore[too-many-locals, too-many-s
 
         # Training loop
         while step < cfg.max_steps and epoch < cfg.max_epochs:
-            loader.sampler.set_epoch(epoch)  # ty: ignore[unresolved-attribute]
+            loader.sampler.set_epoch(epoch)  # ty: ignore[missing-attribute]
             for batch in loader:
                 if step >= cfg.max_steps:
                     break
                 # Training step
-                batch = batch.to(device)  # ruff: ignore[redefined-loop-name]
+                batch = batch.to(device)  # ruff: ignore[redefined-for-or-with-target]
                 optim_d.zero_grad()
                 with torch.autocast(device_type="cuda", dtype=dtype, enabled=with_autocast):
                     generated = ddp_vocoder(batch.units, speaker=batch.speaker, style=batch.style, f0=batch.f0)
