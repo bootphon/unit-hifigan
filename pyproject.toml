@@ -59,21 +59,16 @@ select = [
   "complexity",
   "performance",
   "style",
-  "security",
   "pedantic",
   "formatting",
 ]
 ignore = [
-  "missing-copyright-notice",
-  "D",
-  "TRY",
+  "f-string-in-exception",
+  "incorrect-blank-line-before-class-docstring",
   "missing-trailing-comma",
-  "EM",
-  "assert",
-  "suspicious-subprocess-import",
-  "print",
-  "docstring-missing-returns",
-  "suspicious-non-cryptographic-random-usage",
+  "multiline-docstring-summary-on-first-line",
+  "raise-exception-with-message",
+  "string-literal-in-exception",
   "subprocess-without-shell-equals-true",
 ]
 
